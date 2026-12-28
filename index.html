@@ -25,8 +25,8 @@
     .btn.danger { background:var(--danger); }
     .btn.sm { padding:5px 9px; font-size:.78rem; }
     .nav-group { display:flex; align-items:center; gap:6px; }
-    .day-card { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:10px 12px; margin-bottom:10px; }
-    .day-header { font-weight:700; font-size:.92rem; color:var(--primary); display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; }
+    .week-card { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:12px 14px; margin-bottom:12px; }
+    .week-header { font-weight:700; font-size:.96rem; color:var(--primary); display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; gap:8px; }
     .item-card { background:#f8fafc; border:1px solid var(--border); border-radius:8px; padding:10px; margin-top:8px; display:flex; gap:10px; align-items:flex-start; }
     .item-thumb { width:64px; height:64px; object-fit:cover; border-radius:6px; flex-shrink:0; border:1px solid var(--border); }
     .item-body { flex:1; min-width:0; }
@@ -52,11 +52,10 @@
     .preview-img { max-width:100%; max-height:160px; border-radius:8px; margin-top:6px; display:block; border:1px solid var(--border); }
     .modal-actions { display:flex; justify-content:space-between; gap:8px; margin-top:16px; flex-wrap:wrap; }
     .hidden { display:none !important; }
-    .cal-grid { display:grid; grid-template-columns:repeat(7,1fr); gap:4px; }
-    .cal-head { text-align:center; font-size:.75rem; font-weight:700; color:var(--muted); padding:4px; }
-    .cal-cell { background:var(--card); border:1px solid var(--border); border-radius:6px; min-height:74px; padding:4px; font-size:.72rem; }
-    .cal-cell.empty { background:transparent; border:none; }
-    .cal-pill { background:#dbeafe; color:#1e40af; border-radius:4px; padding:2px 4px; margin-top:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; cursor:pointer; }
+    .pill-row { display:flex; flex-wrap:wrap; gap:6px; margin-top:4px; }
+    .week-pill { background:#dbeafe; color:#1e40af; border-radius:6px; padding:4px 8px; font-size:.82rem; font-weight:600; cursor:pointer; }
+    .week-pill:hover { background:#bfdbfe; }
+    .hint { font-size:.76rem; color:var(--muted); margin-top:3px; }
   </style>
 </head>
 <body>
@@ -91,8 +90,9 @@
         <label>Link (optional)</label>
         <input type="url" id="fLink" placeholder="https://..." />
         <div id="fMealDateWrap">
-          <label>Scheduled Date (leave blank for Meal Ideas bank)</label>
-          <input type="date" id="fDate" />
+          <label>Week (snaps to Sunday — leave blank for Meal Ideas bank)</label>
+          <input type="date" id="fDate" onchange="snapInputToSunday()" />
+          <div id="fWeekHint" class="hint"></div>
         </div>
         <div id="fRemMonthWrap" class="hidden">
           <label>Month</label>
@@ -207,8 +207,19 @@
       return x;
     }
 
+    function parseLocalDate(ds) {
+      return new Date(ds + 'T00:00:00');
+    }
+
     function fmtDate(d) {
       return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+    }
+
+    function fmtWeekRange(sundayDate) {
+      const end = addDays(sundayDate, 6);
+      const startStr = sundayDate.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+      const endStr = end.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+      return `${startStr} – ${endStr}`;
     }
 
     function addDays(d, n) {
@@ -221,6 +232,18 @@
       const [y, m] = ym.split('-').map(Number);
       const d = new Date(y, m - 1 + n, 1);
       return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
+    }
+
+    function snapInputToSunday() {
+      const input = document.getElementById('fDate');
+      const hint = document.getElementById('fWeekHint');
+      if (!input.value) {
+        hint.textContent = 'Will be saved in the unscheduled Meal Ideas bank.';
+        return;
+      }
+      const sun = getSundayOf(parseLocalDate(input.value));
+      input.value = fmtDate(sun);
+      hint.textContent = `Week of ${fmtWeekRange(sun)}`;
     }
 
     function queueAction(action) {
@@ -310,20 +333,56 @@
       reader.readAsDataURL(file);
     }
 
-    function occursOnDate(item, targetDateStr) {
+    // Checks if a meal belongs to the Sunday–Saturday week starting at weekStartSun
+    function occursInWeek(item, weekStartSun) {
       if (!item.scheduledDate) return false;
-      if (item.scheduledDate === targetDateStr) return true;
-      if (!item.repeat || item.repeat === 'none') return false;
-      const start = new Date(item.scheduledDate + 'T00:00:00');
-      const target = new Date(targetDateStr + 'T00:00:00');
-      if (target < start) return false;
-      const diffDays = Math.round((target - start) / 86400000);
-      if (item.repeat === 'weekly') return diffDays % 7 === 0;
-      if (item.repeat === 'biweekly') return diffDays % 14 === 0;
-      if (item.repeat === 'monthly') return target.getDate() === start.getDate();
-      if (item.repeat === 'quarterly') return target.getDate() === start.getDate() && ((target.getFullYear()-start.getFullYear())*12 + target.getMonth()-start.getMonth()) % 3 === 0;
-      if (item.repeat === 'yearly') return target.getMonth() === start.getMonth() && target.getDate() === start.getDate();
+      const itemSun = getSundayOf(parseLocalDate(item.scheduledDate));
+      const targetSun = getSundayOf(weekStartSun);
+      const diffWeeks = Math.round((targetSun - itemSun) / (7 * 86400000));
+      if (diffWeeks === 0) return true;
+      if (diffWeeks < 0 || !item.repeat || item.repeat === 'none') return false;
+
+      if (item.repeat === 'weekly') return true;
+      if (item.repeat === 'biweekly') return diffWeeks % 2 === 0;
+      if (item.repeat === 'monthly') {
+        const weekEnd = addDays(targetSun, 6);
+        const origDay = parseLocalDate(item.scheduledDate).getDate();
+        for (let d = new Date(targetSun); d <= weekEnd; d = addDays(d, 1)) {
+          if (d.getDate() === origDay) return true;
+        }
+        return false;
+      }
+      if (item.repeat === 'quarterly') {
+        const orig = parseLocalDate(item.scheduledDate);
+        const weekEnd = addDays(targetSun, 6);
+        for (let d = new Date(targetSun); d <= weekEnd; d = addDays(d, 1)) {
+          const mDiff = (d.getFullYear() - orig.getFullYear()) * 12 + (d.getMonth() - orig.getMonth());
+          if (d.getDate() === orig.getDate() && mDiff >= 0 && mDiff % 3 === 0) return true;
+        }
+        return false;
+      }
+      if (item.repeat === 'yearly') {
+        const orig = parseLocalDate(item.scheduledDate);
+        const weekEnd = addDays(targetSun, 6);
+        for (let d = new Date(targetSun); d <= weekEnd; d = addDays(d, 1)) {
+          if (d.getMonth() === orig.getMonth() && d.getDate() === orig.getDate()) return true;
+        }
+        return false;
+      }
       return false;
+    }
+
+    function getWeeksForMonth(ym) {
+      const [y, m] = ym.split('-').map(Number);
+      const firstDay = new Date(y, m - 1, 1);
+      const lastDay = new Date(y, m, 0);
+      const weeks = [];
+      let cursor = getSundayOf(firstDay);
+      while (cursor <= lastDay) {
+        weeks.push(new Date(cursor));
+        cursor = addDays(cursor, 7);
+      }
+      return weeks;
     }
 
     function occursInMonth(rem, targetYm) {
@@ -353,52 +412,49 @@
           <button class="btn secondary sm" onclick="mealView='week';render()" ${mealView==='week'?'style="border-color:var(--primary);color:var(--primary);"':''}>Week (Sun–Sat)</button>
           <button class="btn secondary sm" onclick="mealView='month';render()" ${mealView==='month'?'style="border-color:var(--primary);color:var(--primary);"':''}>Month</button>
         </div>
-        <button class="btn sm" onclick="openItemModal('meal', null, '${fmtDate(currentWeekStart)}')">+ Add Meal</button>
+        <button class="btn sm" onclick="openItemModal('meal', null, '${fmtDate(currentWeekStart)}')">+ Add Meal to Week</button>
       </div>`;
 
       if (mealView === 'week') {
-        const end = addDays(currentWeekStart, 6);
-        html += `<div class="toolbar">
-          <button class="btn secondary sm" onclick="currentWeekStart=addDays(currentWeekStart,-7);render()">◀ Prev</button>
-          <strong>${currentWeekStart.toLocaleDateString(undefined,{month:'short',day:'numeric'})} – ${end.toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'})}</strong>
-          <button class="btn secondary sm" onclick="currentWeekStart=addDays(currentWeekStart,7);render()">Next ▶</button>
-        </div>`;
+        const wsStr = fmtDate(currentWeekStart);
+        const weekMeals = db.meals.filter(m => occursInWeek(m, currentWeekStart));
 
-        const dayNames = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
-        for (let i = 0; i < 7; i++) {
-          const d = addDays(currentWeekStart, i);
-          const ds = fmtDate(d);
-          const dayMeals = db.meals.filter(m => occursOnDate(m, ds));
-          html += `<div class="day-card">
-            <div class="day-header">
-              <span>${dayNames[i]}, ${d.toLocaleDateString(undefined,{month:'short',day:'numeric'})}</span>
-              <button class="btn secondary sm" onclick="openItemModal('meal', null, '${ds}')">+</button>
-            </div>
-            ${dayMeals.map(m => mealCardHtml(m)).join('') || '<span style="font-size:.8rem;color:var(--muted);">No meal planned</span>'}
-          </div>`;
-        }
+        html += `<div class="toolbar">
+          <button class="btn secondary sm" onclick="currentWeekStart=addDays(currentWeekStart,-7);render()">◀ Prev Week</button>
+          <strong>${fmtWeekRange(currentWeekStart)}</strong>
+          <button class="btn secondary sm" onclick="currentWeekStart=addDays(currentWeekStart,7);render()">Next Week ▶</button>
+        </div>
+        <div class="week-card">
+          <div class="week-header">
+            <span>Meals for this week (${weekMeals.length})</span>
+            <button class="btn secondary sm" onclick="openItemModal('meal', null, '${wsStr}')">+ Add</button>
+          </div>
+          ${weekMeals.map(m => mealCardHtml(m)).join('') || '<p style="font-size:.86rem;color:var(--muted);margin:6px 0;">No meals planned for this week yet. Tap + Add to drop in meal ideas!</p>'}
+        </div>`;
       } else {
         const [y, m] = currentMonth.split('-').map(Number);
         const firstDay = new Date(y, m - 1, 1);
-        const lastDay = new Date(y, m, 0).getDate();
+        const weeks = getWeeksForMonth(currentMonth);
+
         html += `<div class="toolbar">
-          <button class="btn secondary sm" onclick="currentMonth=addMonthsStr(currentMonth,-1);render()">◀ Prev</button>
+          <button class="btn secondary sm" onclick="currentMonth=addMonthsStr(currentMonth,-1);render()">◀ Prev Month</button>
           <strong>${firstDay.toLocaleDateString(undefined,{month:'long',year:'numeric'})}</strong>
-          <button class="btn secondary sm" onclick="currentMonth=addMonthsStr(currentMonth,1);render()">Next ▶</button>
-        </div>
-        <div class="cal-grid">
-          ${['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map(h => `<div class="cal-head">${h}</div>`).join('')}
-          ${Array(firstDay.getDay()).fill('<div class="cal-cell empty"></div>').join('')}
-          ${Array.from({length:lastDay}, (_, idx) => {
-            const day = idx + 1;
-            const ds = `${currentMonth}-${String(day).padStart(2,'0')}`;
-            const dayMeals = db.meals.filter(item => occursOnDate(item, ds));
-            return `<div class="cal-cell" onclick="openItemModal('meal', null, '${ds}')">
-              <strong>${day}</strong>
-              ${dayMeals.map(dm => `<div class="cal-pill" onclick="event.stopPropagation();openItemModal('meal','${dm.id}')">${esc(dm.title)}</div>`).join('')}
-            </div>`;
-          }).join('')}
+          <button class="btn secondary sm" onclick="currentMonth=addMonthsStr(currentMonth,1);render()">Next Month ▶</button>
         </div>`;
+
+        weeks.forEach(sun => {
+          const sunStr = fmtDate(sun);
+          const weekMeals = db.meals.filter(item => occursInWeek(item, sun));
+          html += `<div class="week-card">
+            <div class="week-header">
+              <span style="cursor:pointer;" onclick="currentWeekStart=parseLocalDate('${sunStr}');mealView='week';render();">Week of ${fmtWeekRange(sun)}</span>
+              <button class="btn secondary sm" onclick="openItemModal('meal', null, '${sunStr}')">+ Add</button>
+            </div>
+            ${weekMeals.length
+              ? `<div class="pill-row">${weekMeals.map(wm => `<span class="week-pill" onclick="openItemModal('meal','${wm.id}')">${esc(wm.title)}</span>`).join('')}</div>`
+              : '<span style="font-size:.8rem;color:var(--muted);">No meals planned</span>'}
+          </div>`;
+        });
       }
       app.innerHTML = html;
     }
@@ -483,7 +539,9 @@
       document.getElementById('fLink').value = existing ? existing.link : '';
       document.getElementById('fRepeat').value = existing ? (existing.repeat || 'none') : 'none';
       if (isMeal) {
-        document.getElementById('fDate').value = existing ? (existing.scheduledDate || '') : defaultDateOrMonth;
+        const rawDate = existing ? (existing.scheduledDate || '') : defaultDateOrMonth;
+        document.getElementById('fDate').value = rawDate ? fmtDate(getSundayOf(parseLocalDate(rawDate))) : '';
+        snapInputToSunday();
       } else {
         document.getElementById('fMonth').value = existing ? (existing.monthKey || currentMonth) : (defaultDateOrMonth || currentMonth);
         document.getElementById('fDone').checked = existing ? Boolean(existing.done) : false;
@@ -524,7 +582,8 @@
       };
 
       if (isMeal) {
-        item.scheduledDate = document.getElementById('fDate').value;
+        const raw = document.getElementById('fDate').value;
+        item.scheduledDate = raw ? fmtDate(getSundayOf(parseLocalDate(raw))) : '';
         const idx = db.meals.findIndex(m => m.id === id);
         if (idx >= 0) db.meals[idx] = item; else db.meals.push(item);
       } else {
