@@ -208,8 +208,38 @@
     }
 
     function parseLocalDate(ds) {
-      return new Date(ds + 'T00:00:00');
-    }
+  if (!ds) return null;
+  if (ds instanceof Date) {
+    return Number.isNaN(ds.getTime())
+      ? null
+      : new Date(ds.getFullYear(), ds.getMonth(), ds.getDate());
+  }
+
+  const raw = String(ds).trim();
+  if (!raw) return null;
+
+  // Matches YYYY-MM-DD or YYYY-MM-DDTHH:mm...
+  const isoMatch = raw.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (isoMatch) {
+    const y = Number(isoMatch[1]);
+    const m = Number(isoMatch[2]);
+    const d = Number(isoMatch[3]);
+    return new Date(y, m - 1, d);
+  }
+
+  // Matches M/D/YYYY or MM/DD/YYYY (common when Sheets formats dates)
+  const usMatch = raw.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (usMatch) {
+    const m = Number(usMatch[1]);
+    const d = Number(usMatch[2]);
+    const y = Number(usMatch[3]);
+    return new Date(y, m - 1, d);
+  }
+
+  const fallback = new Date(raw);
+  if (Number.isNaN(fallback.getTime())) return null;
+  return new Date(fallback.getFullYear(), fallback.getMonth(), fallback.getDate());
+}
 
     function fmtDate(d) {
       return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
@@ -335,42 +365,45 @@
 
     // Checks if a meal belongs to the Sunday–Saturday week starting at weekStartSun
     function occursInWeek(item, weekStartSun) {
-      if (!item.scheduledDate) return false;
-      const itemSun = getSundayOf(parseLocalDate(item.scheduledDate));
-      const targetSun = getSundayOf(weekStartSun);
-      const diffWeeks = Math.round((targetSun - itemSun) / (7 * 86400000));
-      if (diffWeeks === 0) return true;
-      if (diffWeeks < 0 || !item.repeat || item.repeat === 'none') return false;
+  if (!item || !item.scheduledDate) return false;
+  const orig = parseLocalDate(item.scheduledDate);
+  if (!orig) return false;
 
-      if (item.repeat === 'weekly') return true;
-      if (item.repeat === 'biweekly') return diffWeeks % 2 === 0;
-      if (item.repeat === 'monthly') {
-        const weekEnd = addDays(targetSun, 6);
-        const origDay = parseLocalDate(item.scheduledDate).getDate();
-        for (let d = new Date(targetSun); d <= weekEnd; d = addDays(d, 1)) {
-          if (d.getDate() === origDay) return true;
-        }
-        return false;
-      }
-      if (item.repeat === 'quarterly') {
-        const orig = parseLocalDate(item.scheduledDate);
-        const weekEnd = addDays(targetSun, 6);
-        for (let d = new Date(targetSun); d <= weekEnd; d = addDays(d, 1)) {
-          const mDiff = (d.getFullYear() - orig.getFullYear()) * 12 + (d.getMonth() - orig.getMonth());
-          if (d.getDate() === orig.getDate() && mDiff >= 0 && mDiff % 3 === 0) return true;
-        }
-        return false;
-      }
-      if (item.repeat === 'yearly') {
-        const orig = parseLocalDate(item.scheduledDate);
-        const weekEnd = addDays(targetSun, 6);
-        for (let d = new Date(targetSun); d <= weekEnd; d = addDays(d, 1)) {
-          if (d.getMonth() === orig.getMonth() && d.getDate() === orig.getDate()) return true;
-        }
-        return false;
-      }
-      return false;
+  const itemSun = getSundayOf(orig);
+  const targetSun = getSundayOf(weekStartSun);
+  const diffWeeks = Math.round((targetSun - itemSun) / (7 * 86400000));
+  if (diffWeeks === 0) return true;
+  if (diffWeeks < 0 || !item.repeat || item.repeat === 'none') return false;
+
+  if (item.repeat === 'weekly') return true;
+  if (item.repeat === 'biweekly') return diffWeeks % 2 === 0;
+
+  const weekEnd = addDays(targetSun, 6);
+  const origDay = orig.getDate();
+  const origMonth = orig.getMonth();
+  const origYear = orig.getFullYear();
+
+  if (item.repeat === 'monthly') {
+    for (let d = new Date(targetSun); d <= weekEnd; d = addDays(d, 1)) {
+      if (d.getDate() === origDay) return true;
     }
+    return false;
+  }
+  if (item.repeat === 'quarterly') {
+    for (let d = new Date(targetSun); d <= weekEnd; d = addDays(d, 1)) {
+      const mDiff = (d.getFullYear() - origYear) * 12 + (d.getMonth() - origMonth);
+      if (d.getDate() === origDay && mDiff >= 0 && mDiff % 3 === 0) return true;
+    }
+    return false;
+  }
+  if (item.repeat === 'yearly') {
+    for (let d = new Date(targetSun); d <= weekEnd; d = addDays(d, 1)) {
+      if (d.getMonth() === origMonth && d.getDate() === origDay) return true;
+    }
+    return false;
+  }
+  return false;
+}
 
     function getWeeksForMonth(ym) {
       const [y, m] = ym.split('-').map(Number);
